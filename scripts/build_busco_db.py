@@ -107,9 +107,6 @@ def read_in_duplicated(busco_path, sequence_type):
 
 
 def main(input_path,output_path,sample):
-
-
-
     filename = 'busco_database.sqlite3'
 
     os.makedirs(output_path, exist_ok=True)
@@ -158,6 +155,6 @@ if __name__ == "__main__":
 
     IN_PATH=str(snakemake.params.input_dir)
     OUT_PATH=str(snakemake.params.input_dir) #output needs to be named in rule!
-    SAMPLE=str(snakemake.wildcards.sample)
+    SAMPLE=str(snakemake.wildcards.species)
 
     main(IN_PATH, OUT_PATH,SAMPLE )

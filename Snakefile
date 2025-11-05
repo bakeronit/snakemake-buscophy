@@ -1,10 +1,9 @@
 #### SNAKEFILE ####
 
-import pandas as pd 
 import os
 from os import listdir 
 from os.path import isfile, join
-import numpy as np
+
 
 configfile: "config.yaml"
 
@@ -22,11 +21,16 @@ FILES=glob_wildcards(os.path.join(input_dir , "{species}.{ext, (fa|fas)}"))
 FILES=glob_wildcards(os.path.join(input_dir , "{species}.fas"))
 
 
+include: "rules/busco.smk"
+include: "rules/phylo.smk"
+
 localrules: all
 
 rule all:
     input:
-        "results/busco/summary/busco_figure.png"
+        "results/busco/summary/busco_figure.png",
+        "results/busco/busco_database_collection.sqlite3",
+        #get_busco_database_inputs(FILES, busco_lineages)
         #"results/busco/summary/busco_figure.png",
         #"results/phylo/busco_phylo.treefile",
         #"results/phylo/busco_phylo_nt.treefile"
@@ -34,8 +38,7 @@ rule all:
 ### I would suggest adding a rule here to convert all assemblies into upper-case letters. This will remove issues downstream with nt/aa differences
 
 
-include: "rules/busco.smk"
-include: "rules/phylo.smk"
+
 
 
 onsuccess:

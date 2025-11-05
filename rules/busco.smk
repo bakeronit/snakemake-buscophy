@@ -5,8 +5,8 @@ rule busco_download:
         dwnld="results/busco"
     log:
         "results/logs/busco/download_{lineage}.log"
-    conda:
-        "../envs/busco_6.yml"
+    #conda:
+    #    "../envs/busco_6.yml"
     container:
         "docker://ezlabgva/busco:v6.0.0_cv1"
     shell:
@@ -35,8 +35,8 @@ rule busco_run:
         "results/logs/busco/{species}.{lineage}.busco.log"
     benchmark:
         "results/benchmark/busco/{species}.{lineage}.txt"
-    conda:
-        "../envs/busco_6.yml"
+    #conda:
+    #    "../envs/busco_6.yml"
     container:
         "docker://ezlabgva/busco:v6.0.0_cv1"
     shell:
@@ -73,8 +73,8 @@ rule busco_summary:
     params:
         dir="results/busco/summary/"
     threads: 1
-    conda:
-        "../envs/busco_6.yml"
+    #conda:
+    #    "../envs/busco_6.yml"
     container:
         "docker://ezlabgva/busco:v6.0.0_cv1"
     shell:

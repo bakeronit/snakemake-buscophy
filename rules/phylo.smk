@@ -17,9 +17,9 @@ rule busco_load_db:
     threads:
         1
     conda:
-        "envs/sqlite3.yaml"
+        "../envs/sqlite3.yaml"
     script:
-        "scripts/build_busco_db.py"
+        "../scripts/build_busco_db.py"
 
 ## when all buscoruns are complete collect all the sqlite3 databases and merge them in one large database.
 # this one can be used for filtering and query
@@ -46,9 +46,9 @@ rule busco_collect_dbs:
     log:
         "results/logs/busco/merge_busco_databases.log"
     conda:
-        "envs/sqlite3.yaml"
+        "../envs/sqlite3.yaml"
     script:
-        "scripts/merge_databases.py"
+        "../scripts/merge_databases.py"
 
 
 checkpoint get_sequences:
@@ -63,7 +63,7 @@ checkpoint get_sequences:
     log:
         "results/logs/busco/get_sequences.log"
     conda:
-        "envs/sqlite3.yaml"
+        "../envs/sqlite3.yaml"
     threads:
         1
     script:
@@ -81,7 +81,7 @@ rule get_nt:
         fragmented="yes" if config["fragmented"]=="yes" else [],
     threads: 1
     conda:
-        "envs/gffread.yaml"
+        "../envs/gffread.yaml"
     container:
         "docker://dceoy/gffread:latest"
     shell:
@@ -240,7 +240,7 @@ rule busco_mafft:
     log:
         "results/logs/phylo/mafft/{busco_EOG}.log"
     conda:
-        "envs/mafft.yaml"
+        "../envs/mafft.yaml"
     container:
         "docker://pegi3s/mafft:7.505"
     shell:
@@ -287,7 +287,7 @@ rule busco_trim_nt:
         "results/phylo/busco_nt_alignments_trim/{busco_EOG}_nt.fasta"
     threads: 1
     conda:
-        "envs/trimal.yaml"
+        "../envs/trimal.yaml"
     container:
         "docker://reslp/trimal:1.4.1"
     shell:
@@ -307,7 +307,7 @@ rule busco_geneTrees:
         out_prefix="results/phylo/busco_aa_gene_trees/{busco_EOG}_aa",
         model="JTT"
     conda:
-        "envs/iqtree.yaml"
+        "../envs/iqtree.yaml"
     container:
         "https://depot.galaxyproject.org/singularity/iqtree%3A3.0.1--h503566f_0"
     log:
