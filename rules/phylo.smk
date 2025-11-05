@@ -1,0 +1,476 @@
+#################
+## Busco Phylo ##
+#################
+
+#Extract the nucleotide sequences from the gff files
+### This whole rule needs a fix. Whatever tool I use, the nt sequences are inconsistent with the aa sequences. There are issues with missing stop codons at the ends, retained "N"s in the sequences, etc. I will have to look and see how the nt sequenes were extracted in BUSCO v5
+
+## use sqlite3 database for the sequence collection
+# load the results table from each busco run in an sqlite3 database
+rule busco_load_db:
+    input:
+        in_file = rules.busco_run.output.busco_table 
+    output:
+        database = "results/busco/{species}/run_{lineage}/busco_database.sqlite3"
+    params:
+        input_dir = "results/busco/{species}/run_{lineage}/"
+    threads:
+        1
+    conda:
+        "envs/sqlite3.yaml"
+    script:
+        "scripts/build_busco_db.py"
+
+## when all buscoruns are complete collect all the sqlite3 databases and merge them in one large database.
+# this one can be used for filtering and query
+
+def get_busco_database_inputs(FILES, busco_lineages):
+    inputs = []
+
+    inputs += expand(
+        "results/busco/{species}/run_{lineage}/busco_database.sqlite3",
+        species=FILES.species,
+        lineage=busco_lineages,
+    )
+
+    return inputs
+
+
+rule busco_collect_dbs:
+    input:
+       get_busco_database_inputs(FILES, busco_lineages)
+    output:
+        database = "results/busco/busco_database_collection.sqlite3" 
+    threads:
+        1
+    log:
+        "results/logs/busco/merge_busco_databases.log"
+    conda:
+        "envs/sqlite3.yaml"
+    script:
+        "scripts/merge_databases.py"
+
+
+checkpoint get_sequences:
+    input: 
+        database = "results/busco/busco_database_collection.sqlite3",
+    output:
+        directory("results/alignments/sequences/")
+    params:
+        fragmented = config["fragmented"],
+        min_taxa = config["min_spec"],
+       # min_genes=lambda wildcards, input: int(open(input.value_file).read().strip())
+    log:
+        "results/logs/busco/get_sequences.log"
+    conda:
+        "envs/sqlite3.yaml"
+    threads:
+        1
+    script:
+        "scripts/collect_sequences_from_db.py"
+
+
+rule get_nt:
+    input:
+        assembly=os.path.join(input_dir , "{species}.fas"),
+        results="results/busco/{species}/run_{lineage}/full_table.tsv"
+    output:
+        touch("results/phylo/{species}.{lineage}.nt_collection.log")
+    params:
+        phylo_dir="results/phylo/busco_sequences",
+        fragmented="yes" if config["fragmented"]=="yes" else [],
+    threads: 1
+    conda:
+        "envs/gffread.yaml"
+    container:
+        "docker://dceoy/gffread:latest"
+    shell:
+        """
+
+[ ! -d {params.phylo_dir} ] && mkdir -p {params.phylo_dir}
+
+# for fragmented genes
+FRAG={params.fragmented}
+if [ -n "$FRAG" ] ; then
+    for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/fragmented_busco_sequences/*.gff; do
+        base=$(basename "${{file%.gff}}")
+        gffread -W -x {params.phylo_dir}/{wildcards.species}_${{base}}.fna -g {input.assembly} "$file"
+        sed -i 's/^>/>{wildcards.species}|/g' {params.phylo_dir}/{wildcards.species}_${{base}}.fna
+    done
+fi
+
+# for complete busco genes - run in miniprot mode
+#for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/single_copy_busco_sequences/*.gff; do
+#    base=$(basename "${{file%.gff}}")
+#    gffread -W -x {params.phylo_dir}/{wildcards.species}_${{base}}.fna -g {input.assembly} "$file"
+#    sed -i 's/^>/>{wildcards.species}|/g' {params.phylo_dir}/{wildcards.species}_${{base}}.fna
+#done
+for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/single_copy_busco_sequences/*.fna; do
+    # copy nt files 
+    cp ${{file}} {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+    sed -i 's/^>/>{wildcards.species}|/g' {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+done
+
+for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/multi_copy_busco_sequences/*.fna; do
+    # copy amino acids
+    cp ${{file}} {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+
+done
+
+"""
+
+#Get the amino acid sequences derived for each gene
+rule get_aa:
+    input:
+        results="results/busco/{species}/run_{lineage}/full_table.tsv"
+    output:
+        touch("results/phylo/{species}.{lineage}_collection.log")
+    params:
+        phylo_dir="results/phylo/busco_sequences",
+        fragmented="yes" if config["fragmented"]== "yes" else [],
+    threads: 1
+    shell:
+        """
+[ ! -d {params.phylo_dir} ] && mkdir -p {params.phylo_dir}
+
+# for fragmented genes
+FRAG={params.fragmented}
+if [ -n "$FRAG" ] ; then
+    for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/fragmented_busco_sequences/*.faa; do
+        # copy aminoacids
+    	cp ${{file}} {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+        sed -i 's/^>/>{wildcards.species}|/g' {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+    done
+fi
+
+# for complete busco genes
+for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/single_copy_busco_sequences/*.faa; do
+    # copy aminoacids
+    cp ${{file}} {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+    sed -i 's/^>/>{wildcards.species}|/g' {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+done
+
+for file in results/busco/{wildcards.species}/run_{wildcards.lineage}/busco_sequences/multi_copy_busco_sequences/*.faa; do
+    # copy amino acids
+    cp ${{file}} {params.phylo_dir}/{wildcards.species}_$(basename ${{file}})
+
+done
+
+"""
+
+#### here we added minimum number of busco genes per sample... 
+rule filter_busco:
+    input:
+        logs=expand("results/phylo/{species}.{lineage}_collection.log", lineage=busco_lineages, species=FILES.species ),
+        logs_nt=expand("results/phylo/{species}.{lineage}.nt_collection.log", lineage=busco_lineages, species=FILES.species ),
+        tables=expand("results/busco/{species}/run_{lineage}/full_table.tsv",  species=FILES.species, lineage=busco_lineages  )
+    output:
+        complete="results/phylo/complete_busco_ids.txt",
+        count_compl="results/phylo/complete_busco_ids_counts.txt",
+        final="results/phylo/final_busco_ids.txt"
+    params:
+        min_tax=config["min_spec"],
+        min_genes=config["min_genes"],
+        fragmented="yes" if config["fragmented"]== "yes" else [],
+    threads: 1
+    shell:
+        """
+FRAG={params.fragmented}
+
+for file in {input.tables}; do
+    if [ -n "$FRAG" ] ; then
+        number_of_buscogenes=$(grep -v "^#" ${{file}} | awk '$2=="Complete" || $2=="Fragmented" {{print $1}}' | wc -l)
+        if [ "$number_of_buscogenes" -gt "{params.min_genes}" ]; then
+    
+            grep -v "^#" ${{file}} | awk '$2=="Complete" || $2=="Fragmented" {{print $1}}' >> {output.complete}
+        else
+            echo "sample ${{file}} did not have the minimum number of {params.min_genes} busco genes and is not further processed..." 
+        fi
+    else
+        number_of_buscogenes=$(grep -v "^#" ${{file}} | awk '$2=="Complete" {{print $1}}' | wc -l)
+
+        if [ "$number_of_buscogenes" -gt "{params.min_genes}" ]; then
+    
+            grep -v "^#" ${{file}} | awk '$2=="Complete" {{print $1}}' >> {output.complete}
+        else
+            echo "sample ${{file}} did not have the minimum number of {params.min_genes} busco genes and is not further processed..." 
+        fi
+        
+    fi
+done
+
+#filter out the complete BUSCOs that are only present less than 3 genomes, we can use uniq and awk commands
+
+sort {output.complete} | uniq -c | sed 's/^ *//' > {output.count_compl}
+awk '$1 >= {params.min_tax} {{print $2}}' {output.count_compl} > {output.final}
+
+"""
+
+checkpoint collect_busco:
+    input:
+        "results/phylo/final_busco_ids.txt"
+    output:
+        directory("results/phylo/busco_aa_collection"),
+        directory("results/phylo/busco_nt_collection")
+    params:
+        dir_aa="results/phylo/busco_aa_collection",
+        dir_nt="results/phylo/busco_nt_collection",
+        phylo_dir="results/phylo/busco_sequences"
+    threads: 1
+    shell:
+        """
+
+[ ! -d {params.dir_aa} ] && mkdir -p {params.dir_aa}
+[ ! -d {params.dir_nt} ] && mkdir -p {params.dir_nt}
+
+while read line; do
+
+    cat {params.phylo_dir}/*_${{line}}.faa | cut -d'|' -f1  >> {params.dir_aa}/${{line}}_aa.fasta;
+    cat {params.phylo_dir}/*_${{line}}.fna | cut -d'|' -f1  >> {params.dir_nt}/${{line}}_nt.fasta;
+
+done<{input}
+"""
+
+rule busco_mafft:
+    input:
+        "results/phylo/busco_aa_collection/{busco_EOG}_aa.fasta"
+    output:
+        "results/phylo/busco_aa_alignments/{busco_EOG}_aa.fasta"
+    threads: 1
+    log:
+        "results/logs/phylo/mafft/{busco_EOG}.log"
+    conda:
+        "envs/mafft.yaml"
+    container:
+        "docker://pegi3s/mafft:7.505"
+    shell:
+        """
+( mafft-linsi --thread {threads} {input} > {output} )&>{log}
+        """
+
+rule busco_mafftnt:
+    input:
+        nt_seq="results/phylo/busco_nt_collection/{busco_EOG}_nt.fasta"
+    output:
+        nt_alignment="results/phylo/busco_nt_alignments/{busco_EOG}_nt.fasta"
+    threads: 1
+    log:
+        "results/logs/phylo/mafft/{busco_EOG}.nt.log"
+    conda:
+        "envs/mafft.yaml"
+    container:
+        "docker://pegi3s/mafft:7.505"
+    shell:
+        """
+( mafft-linsi --thread {threads} {input.nt_seq} > {output.nt_alignment} )&>{log}
+        """
+
+rule busco_trim:
+    input:
+        "results/phylo/busco_aa_alignments/{busco_EOG}_aa.fasta"
+    output:
+        "results/phylo/busco_aa_alignments_trim/{busco_EOG}_aa.fasta"
+    threads: 1
+    conda:
+        "envs/trimal.yaml"
+    container:
+        "docker://reslp/trimal:1.4.1"
+    shell:
+        """
+trimal -in {input} -out {output}
+        """
+
+rule busco_trim_nt:
+    input:
+        "results/phylo/busco_nt_alignments/{busco_EOG}_nt.fasta"
+    output:
+        "results/phylo/busco_nt_alignments_trim/{busco_EOG}_nt.fasta"
+    threads: 1
+    conda:
+        "envs/trimal.yaml"
+    container:
+        "docker://reslp/trimal:1.4.1"
+    shell:
+        """
+trimal -in {input} -out {output}
+        """
+
+# Rule to generate one tree per gene
+
+rule busco_geneTrees:
+    input:
+        "results/phylo/busco_aa_alignments_trim/{busco_EOG}_aa.fasta"
+    output:
+        tree_file="results/phylo/busco_aa_gene_trees/{busco_EOG}_aa.treefile"
+    threads: 1
+    params:
+        out_prefix="results/phylo/busco_aa_gene_trees/{busco_EOG}_aa",
+        model="JTT"
+    conda:
+        "envs/iqtree.yaml"
+    container:
+        "https://depot.galaxyproject.org/singularity/iqtree%3A3.0.1--h503566f_0"
+    log:
+        "results/logs/phylo/iqtree_aa.{busco_EOG}.log"
+    shell:
+        """
+( iqtree -s {input} --prefix {params.out_prefix} -T AUTO --threads-max {threads} -m {params.model} -msub nuclear -B 1000 -alrt 1000 ) &> {log}
+        """
+
+## Rule for paralogous filtering (reated by Nikita)
+### All the output files should go into a specific directory
+### This would be good to have as an input to the script
+### Figure conda / singularity environments needs
+
+
+rule paralogous_filtering:
+    input:
+        tree_file="results/phylo/busco_aa_gene_trees/{busco_EOG}_aa.treefile",
+        alignment_file="results/phylo/busco_aa_alignments_trim/{busco_EOG}_aa.fasta"
+    output:
+        mafft_clipkit="results/phylo/paralogous_filtering/*.faa.filtered.mafft.clipkit",
+        mafft_clipkit_original="results/phylo/paralogous_filtering/*.faa.filtered.mafft.clipkit.original",
+        mafft_clipkit_removed="results/phylo/paralogous_filtering/*.faa.filtered.mafft.clipkit.removed",
+        extended_tree_file="results/phylo/paralogous_filtering/*.faa.mafft.clipkit.extended_treefile.tre"
+    threads: 1
+    log:
+        "results/logs/paralogous_filtering.log"
+    #conda:
+        #"envs/paralog.yaml"
+    #container:
+        #"https://depot.galaxyproject.org/singularity/amas%3A1.0--pyh864c0ab_0"
+    shell:
+        """
+( python3 Paralogous_filtering.py {input.tree_file} {input.alignment_file} ) &> {log}
+"""
+
+## Things left to do :
+### Add multi-copy genes and implement a procedure for choosing the paralogs
+
+# Row 179 : Step get aa only copying from single copy --> add multi (in the same rule)
+# Currently, the sequence are renamed with the species name (as we only have one gene per file) --> Won't work for mutltiple gene
+
+# ==> Done
+# Procedure for choosing paralog :
+
+### Add the option to run busco with the --augustus argument. There needs to be some change with the augustus config in the singularity image
+
+### Modularise the pipeline to help tidy it up and allow for plug-and-play configuration
+
+### Tidy up the conda envs - at the moment these have no version numbers. They should be consistent with the singularity/docker images.
+
+
+
+
+
+
+
+
+def aggregate_EOGs_aa(wildcards):
+    checkpoint_output = checkpoints.collect_busco.get(**wildcards).output[0]
+    return expand("results/phylo/busco_aa_alignments_trim/{busco_EOG}_aa.fasta",
+           busco_EOG=glob_wildcards(os.path.join(checkpoint_output, "{busco_EOG}_aa.fasta",)).busco_EOG)
+
+
+rule busco_supermatrix:
+    input:
+        aggregate_EOGs_aa 
+    output:
+        matrix="results/phylo/supermatrix_aa.fasta",
+        partitions="results/phylo/partitions_aa.txt"
+    threads: 1
+    log:
+        "results/logs/phylo/supermatrix_aa.log"
+    conda:
+        "envs/amas.yaml"
+    container:
+        "https://depot.galaxyproject.org/singularity/amas%3A1.0--pyh864c0ab_0"
+    shell:
+        """
+( AMAS.py concat -f fasta -d aa --concat-out {output.matrix} --concat-part {output.partitions} -i {input}  ) &> {log}
+"""
+
+rule busco_iqtree:
+    input:
+        sequence="results/phylo/supermatrix_aa.fasta",      
+    output:
+        "results/phylo/busco_phylo.treefile"
+    threads: config['max_threads'] 
+    params:
+        out_prefix="results/phylo/busco_phylo",
+        model="JTT" # might need to do real model testing... 
+    conda:
+        "envs/iqtree.yaml"
+    container:
+        "https://depot.galaxyproject.org/singularity/iqtree%3A3.0.1--h503566f_0"
+    log:
+        "results/logs/phylo/iqtree.log"
+    shell:
+        """
+( iqtree -s {input.sequence} --prefix {params.out_prefix} -T AUTO --threads-max {threads} -m {params.model} -msub nuclear -B 1000 -alrt 1000 ) &> {log}
+
+
+        """
+# -m {params.model}
+
+rule overview:
+    input:
+        "results/phylo/supermatrix_aa.fasta" 
+    output:
+        table="results/phylo/overview_abspres.csv"
+    params:
+        in_dir="results/phylo/busco_aa_alignments_trim"
+    conda:
+        "envs/bio.yaml"
+    container:
+        "docker://biopython/biopython:latest"
+    log:
+        "results/logs/phylo/overview.log"
+    shell:
+        """
+python3 ./scripts/final_overview.py {params.in_dir} {output.table}
+"""
+# we can also try script function!
+
+def aggregate_EOGs_nt(wildcards):
+    checkpoint_output = checkpoints.collect_busco.get(**wildcards).output[1]
+    return expand("results/phylo/busco_nt_alignments_trim/{busco_EOG}_nt.fasta",
+           busco_EOG=glob_wildcards(os.path.join(checkpoint_output, "{busco_EOG}_nt.fasta",)).busco_EOG)
+
+rule busco_supermatrix_nt:
+    input:
+        aggregate_EOGs_nt 
+    output:
+        matrix="results/phylo/supermatrix_nt.fasta",
+        partitions="results/phylo/partitions_nt.txt"
+    threads: 1
+    log:
+        "results/logs/phylo/supermatrix_nt.log"
+    conda:
+        "envs/amas.yaml"
+    container:
+        "https://depot.galaxyproject.org/singularity/amas%3A1.0--pyh864c0ab_0"
+    shell:
+        """
+( AMAS.py concat -f fasta -d dna --concat-out {output.matrix} --concat-part {output.partitions} -i {input}  ) &> {log}
+"""
+
+rule busco_iqtree_nt:
+    input:
+        sequence="results/phylo/supermatrix_nt.fasta",      
+    output:
+        "results/phylo/busco_phylo_nt.treefile"
+    threads: config['max_threads']
+    params:
+        out_prefix="results/phylo/busco_phylo_nt",
+        model="GTR" # might need to do real model testing... 
+    conda:
+        "envs/iqtree.yaml"
+    container:
+        "https://depot.galaxyproject.org/singularity/iqtree%3A3.0.1--h503566f_0"
+    log:
+        "results/logs/phylo/iqtree_nt.log"
+    shell:
+        """
+(iqtree -s {input.sequence} --prefix {params.out_prefix} -T AUTO --threads-max {threads} -m {params.model} -msub nuclear -B 1000 -alrt 1000 ) &> {log}
+        """
